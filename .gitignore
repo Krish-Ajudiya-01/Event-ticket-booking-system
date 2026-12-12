@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.local
+.env.test
+.env.*.local
+
+# Build outputs
+dist/
+build/
+apps/backend/dist/
+apps/frontend/dist/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Coverage & Test Reports
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# Local embedded PostgreSQL runtime data
+.postgres-data/
+.postgres-test-data/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+*.tsbuildinfo

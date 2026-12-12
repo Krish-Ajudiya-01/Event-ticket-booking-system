@@ -1,0 +1,40 @@
+{
+  "name": "event-ticket-booking-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Event Ticket Booking System – Incubyte TDD Assessment",
+  "workspaces": [
+    "apps/backend",
+    "apps/frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=apps/backend run dev",
+    "dev:frontend": "npm --workspace=apps/frontend run dev",
+    "build": "npm --workspace=apps/backend run build && npm --workspace=apps/frontend run build",
+    "test:backend": "npm --workspace=apps/backend run test",
+    "test:frontend": "npm --workspace=apps/frontend run test",
+    "test:e2e": "npm --workspace=apps/frontend run test:e2e",
+    "test": "npm run test:backend && npm run test:frontend",
+    "lint": "eslint apps/backend/src apps/backend/tests apps/frontend/src apps/frontend/tests",
+    "format:check": "prettier --check \"apps/**/*.{ts,tsx,json,css,md}\" \"docs/**/*.md\" README.md",
+    "format": "prettier --write \"apps/**/*.{ts,tsx,json,css,md}\" \"docs/**/*.md\" README.md",
+    "typecheck": "npm --workspace=apps/backend run typecheck && npm --workspace=apps/frontend run typecheck",
+    "db:migrate": "npm --workspace=apps/backend run db:migrate",
+    "db:seed": "npm --workspace=apps/backend run db:seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "eslint": "^9.21.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.2",
+    "typescript-eslint": "^8.25.0"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "prisma@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "@embedded-postgres/windows-x64@17.2.0-beta.15": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.25.12": true
+  }
+}
