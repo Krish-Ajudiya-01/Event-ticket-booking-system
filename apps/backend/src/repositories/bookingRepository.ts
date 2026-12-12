@@ -1,6 +1,6 @@
 import { BookingStatus, Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
-import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors.js';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 
 export const bookingRepository = {
   async bookTicketsAtomic(userId: string, eventId: string, tickets: number) {
@@ -56,6 +56,54 @@ export const bookingRepository = {
         event: true,
       },
       orderBy: { bookedAt: 'desc' },
+    });
+  },
+
+  async cancelBookingAtomic(bookingId: string, userId: string) {
+    return prisma.$transaction(async (tx) => {
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        include: { event: true },
+      });
+
+      if (!booking) {
+        throw new NotFoundError('Booking not found');
+      }
+
+      if (booking.userId !== userId) {
+        throw new ForbiddenError('You can only cancel your own bookings');
+      }
+
+      if (booking.event.startsAt <= new Date()) {
+        throw new BadRequestError('Cannot cancel a booking after the event has started');
+      }
+
+      const updated = await tx.booking.updateMany({
+        where: {
+          id: bookingId,
+          userId,
+          status: BookingStatus.CONFIRMED,
+        },
+        data: {
+          status: BookingStatus.CANCELLED,
+        },
+      });
+
+      if (updated.count === 0) {
+        throw new ConflictError('Booking is already cancelled');
+      }
+
+      await tx.event.update({
+        where: { id: booking.eventId },
+        data: {
+          seatsAvailable: { increment: booking.tickets },
+        },
+      });
+
+      return tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: { event: true },
+      });
     });
   },
 };

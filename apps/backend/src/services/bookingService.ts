@@ -8,4 +8,8 @@ export const bookingService = {
   async getUserBookings(userId: string) {
     return bookingRepository.findByUserId(userId);
   },
+
+  async cancelBooking(bookingId: string, userId: string) {
+    return bookingRepository.cancelBookingAtomic(bookingId, userId);
+  },
 };
