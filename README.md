@@ -14,6 +14,8 @@ EventHub enables users to discover upcoming live events, filter by category/venu
 - **Event Discovery & Search**: Browse upcoming events, search by name or venue, filter by category, date range, and price range, with sorting and pagination.
 - **Transactional Ticket Booking**: Atomic PostgreSQL transactions prevent overselling under concurrent requests, validate integer ticket counts, block past-event bookings, and preserve historical ticket prices (`ticketPriceAtBooking`).
 - **Booking Cancellation**: Owners can cancel confirmed bookings before the event starts; atomic conditional updates prevent duplicate cancellations and double seat restoration.
+- **Booking History Retention**: Events with bookings cannot be deleted; admins can archive them while keeping bookings available in user history.
+- **Inventory Accounting**: While confirmed bookings exist, administrators cannot replace an event's available seat count; they can add inventory with the dedicated endpoint, and cancellations restore only the seats booked.
 - **Admin Dashboard**: Live event statistics, event creation/editing/deletion, and seat inventory management.
 - **API Documentation**: Interactive Swagger/OpenAPI documentation served at `/api/docs`.
 
@@ -33,7 +35,7 @@ The repository is structured as a clean npm workspaces monorepo:
 - `apps/frontend/src/`: React SPA (`pages`, `components`, `layouts`, `context`, `services`, `utils`, `types`).
 - `docs/`: [requirements-traceability.md](docs/requirements-traceability.md) and [architecture.md](docs/architecture.md).
 - `reports/`: Actual test execution results in [test-report.md](reports/test-report.md).
-- `prompts/`: Complete AI conversation history for this assessment.
+- `prompts/`: Preserved Antigravity session export. Later Copilot sessions are not included; no conversation history has been reconstructed.
 - `screenshots/`: Application screenshots captured from the live running app.
 
 ## 5. Database Schema Overview
@@ -48,21 +50,22 @@ Normalized PostgreSQL schema managed via Prisma (`apps/backend/prisma/schema.pri
 
 Interactive OpenAPI docs are available at `http://localhost:4000/api/docs` when the backend is running.
 
-| Method | Endpoint | Access | Description |
-|---|---|---|---|
-| `POST` | `/api/auth/register` | Public | Register a new `USER` account |
-| `POST` | `/api/auth/login` | Public | Authenticate and receive JWT |
-| `GET` | `/api/auth/me` | Protected | Get current authenticated user |
-| `GET` | `/api/events` | Protected | List all upcoming events |
-| `GET` | `/api/events/search` | Protected | Search/filter/paginate events |
-| `GET` | `/api/events/:id` | Protected | Get single event details |
-| `POST` | `/api/events` | Admin | Create a new event |
-| `PUT` | `/api/events/:id` | Admin | Update event details |
-| `DELETE` | `/api/events/:id` | Admin | Delete an event |
-| `POST` | `/api/events/:id/add-seats` | Admin | Add available seats |
-| `POST` | `/api/events/:id/book` | Protected | Book tickets atomically |
-| `GET` | `/api/bookings/me` | Protected | List logged-in user's bookings |
-| `POST` | `/api/bookings/:id/cancel` | Protected | Cancel own booking before start |
+| Method   | Endpoint                    | Access    | Description                                       |
+| -------- | --------------------------- | --------- | ------------------------------------------------- |
+| `POST`   | `/api/auth/register`        | Public    | Register a new `USER` account                     |
+| `POST`   | `/api/auth/login`           | Public    | Authenticate and receive JWT                      |
+| `GET`    | `/api/auth/me`              | Protected | Get current authenticated user                    |
+| `GET`    | `/api/events`               | Protected | List all upcoming events                          |
+| `GET`    | `/api/events/search`        | Protected | Search/filter/paginate events                     |
+| `GET`    | `/api/events/:id`           | Protected | Get single event details                          |
+| `POST`   | `/api/events`               | Admin     | Create a new event                                |
+| `PUT`    | `/api/events/:id`           | Admin     | Update event details                              |
+| `DELETE` | `/api/events/:id`           | Admin     | Delete an event                                   |
+| `POST`   | `/api/events/:id/archive`   | Admin     | Archive an event without removing booking history |
+| `POST`   | `/api/events/:id/add-seats` | Admin     | Add available seats                               |
+| `POST`   | `/api/events/:id/book`      | Protected | Book tickets atomically                           |
+| `GET`    | `/api/bookings/me`          | Protected | List logged-in user's bookings                    |
+| `POST`   | `/api/bookings/:id/cancel`  | Protected | Cancel own booking before start                   |
 
 ## 7. Environment Setup
 
@@ -73,6 +76,8 @@ cp .env.example .env
 ```
 
 Never commit `.env` or real production secrets.
+
+Production deployments must set `NODE_ENV=production`, an explicit `DATABASE_URL`, and a unique, random `JWT_SECRET` of at least 32 bytes. The known local PostgreSQL credentials and development JWT fallback are rejected in production. Admin seeding in production also requires explicit `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` values; the development-only seed defaults and example placeholders are rejected.
 
 ## 8. PostgreSQL Setup
 
@@ -115,7 +120,7 @@ npm run db:migrate
 npm --workspace=apps/backend tsx src/utils/runWithLocalPg.ts "npx tsx prisma/seed.ts"
 ```
 
-This creates the bootstrap admin account from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` and seeds 6 upcoming sample events.
+This seeds 6 upcoming sample events and creates the bootstrap admin account. Development may use local-only seed defaults; production requires explicit admin email and password values and does not print credentials.
 
 ## 13. Testing Commands
 
@@ -134,33 +139,38 @@ See [reports/test-report.md](reports/test-report.md) for the complete executed t
 
 ## 15. Application Screenshots
 
-| Login | Events Dashboard |
-|---|---|
+| Login                              | Events Dashboard                                         |
+| ---------------------------------- | -------------------------------------------------------- |
 | ![Login](screenshots/01-login.png) | ![Events Dashboard](screenshots/02-events-dashboard.png) |
 
-| Event Booking | My Bookings |
-|---|---|
+| Event Booking                                      | My Bookings                                    |
+| -------------------------------------------------- | ---------------------------------------------- |
 | ![Event Booking](screenshots/03-event-booking.png) | ![My Bookings](screenshots/04-my-bookings.png) |
 
-| Admin Dashboard |
-|---|
+| Admin Dashboard                                        |
+| ------------------------------------------------------ |
 | ![Admin Dashboard](screenshots/05-admin-dashboard.png) |
 
 ## 16. My AI Usage
 
 ### AI Tools Used
+
 - **Antigravity** (Google DeepMind agentic AI coding assistant) was used throughout the project lifecycle.
+- **GitHub Copilot Agent in VS Code** was used for later audit fixes, test-harness verification, and this documentation cleanup.
 
 ### How AI Was Used
+
 - **Architecture & Requirements**: Analyzed the assessment PDF and structured the requirements traceability matrix (`docs/requirements-traceability.md`) and layered monorepo architecture (`docs/architecture.md`).
 - **TDD Workflow**: Wrote failing Vitest/Supertest tests first (Red) for Authentication, Event Management, Transactional Booking, and Cancellation before implementing the corresponding services and repositories (Green).
 - **Frontend & E2E**: Built the React + Tailwind CSS pages, React Hook Form + Zod validations, React Testing Library unit tests, and Playwright E2E scenarios.
 - **Debugging**: Diagnosed a local port `5433` collision on Windows and updated the test harness to dynamically allocate a free PostgreSQL port, plus added a `localStorage` polyfill for Node 26 + jsdom in frontend tests.
 
 ### Manual Review & Verification
-- Verified all business rules, atomic SQL/Prisma transaction boundaries, decimal monetary calculations, and git commit history with AI co-authorship trailers.
+
+- Reviewed business rules, SQL/Prisma transaction boundaries, decimal monetary calculations, and commit history. The AI-assisted commits have co-author trailers, but currently have one blank line before each trailer instead of the two required by the assessment. The trailer-less README-only commit could not be attributed to AI from the available history.
 
 ### Reflection
-- Using Antigravity significantly accelerated boilerplate setup, test scaffolding, and end-to-end verification while keeping strict TDD discipline intact. Reviewing every generated test and transaction boundary ensured production-grade correctness.
-#   e v e n t - t i c k e t - b o o k i n g - s y s t e m  
- 
+
+- Using Antigravity accelerated boilerplate setup, test scaffolding, and end-to-end verification. Copilot Agent supported later audit fixes and verification. The preserved prompt export does not include every later Copilot session; no transcript has been recreated.
+
+# event-ticket-booking-system

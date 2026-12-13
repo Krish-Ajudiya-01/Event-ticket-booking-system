@@ -61,6 +61,7 @@ const options: swaggerJsdoc.Options = {
             startsAt: { type: 'string', format: 'date-time' },
             ticketPrice: { type: 'string', example: '95.00' },
             seatsAvailable: { type: 'integer' },
+            archivedAt: { type: 'string', format: 'date-time', nullable: true },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
           },
@@ -132,6 +133,17 @@ const options: swaggerJsdoc.Options = {
           },
         },
       },
+      '/admin/dashboard': {
+        get: {
+          tags: ['Admin'],
+          summary: 'Get global event, inventory, and booking metrics (Admin only)',
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: { description: 'Aggregated dashboard metrics' },
+            403: { description: 'Forbidden' },
+          },
+        },
+      },
       '/events': {
         get: {
           tags: ['Events'],
@@ -184,10 +196,22 @@ const options: swaggerJsdoc.Options = {
         },
         delete: {
           tags: ['Events'],
-          summary: 'Delete an event (Admin only)',
+          summary: 'Delete an event without booking history (Admin only)',
           security: [{ bearerAuth: [] }],
           parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-          responses: { 200: { description: 'Event deleted' } },
+          responses: {
+            200: { description: 'Event deleted' },
+            409: { description: 'Event has booking history; archive it instead' },
+          },
+        },
+      },
+      '/events/{id}/archive': {
+        post: {
+          tags: ['Events'],
+          summary: 'Archive an event while preserving booking history (Admin only)',
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Event archived' } },
         },
       },
       '/events/{id}/add-seats': {

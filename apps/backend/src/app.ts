@@ -7,6 +7,7 @@ import { env } from './config/env.js';
 import { swaggerSpec } from './config/swagger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authRouter } from './routes/authRoutes.js';
+import { adminRouter } from './routes/adminRoutes.js';
 import { bookingRouter } from './routes/bookingRoutes.js';
 import { eventRouter } from './routes/eventRoutes.js';
 
@@ -47,6 +48,7 @@ export function createApp() {
 
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
   app.use('/api/auth', authRouter);
+  app.use('/api/admin', adminRouter);
   app.use('/api/events', eventRouter);
   app.use('/api/bookings', bookingRouter);
 

@@ -8,7 +8,7 @@ event-ticket-booking-system/
 │   ├── backend/        # Express + TypeScript REST API + Prisma ORM
 │   └── frontend/       # React + TypeScript + Vite + Tailwind CSS SPA
 ├── docs/               # Requirements traceability & architecture docs
-├── prompts/            # Complete AI session history
+├── prompts/            # Preserved AI session exports (see traceability limitations)
 ├── reports/            # Actual automated test & coverage reports
 ├── screenshots/        # Application UI screenshots
 ├── .env.example        # Safe environment template
@@ -32,11 +32,13 @@ Request lifecycle follows strict unidirectional layering:
 ## 3. Database & Concurrency Design
 
 ### Entities
+
 - **Users** (`users`): `id` (UUID), `name`, `email` (unique), `password_hash`, `role` (`USER` | `ADMIN`), `created_at`, `updated_at`
 - **Events** (`events`): `id` (UUID), `event_code` (unique), `name`, `description`, `venue`, `category`, `image_url`, `starts_at` (UTC), `ticket_price` (`DECIMAL(10,2)`), `seats_available` (INT >= 0), `created_at`, `updated_at`
 - **Bookings** (`bookings`): `id` (UUID), `user_id` (FK), `event_id` (FK), `tickets` (INT >= 1), `ticket_price_at_booking` (`DECIMAL(10,2)`), `total_price` (`DECIMAL(12,2)`), `booked_at` (UTC), `status` (`CONFIRMED` | `CANCELLED`)
 
 ### Concurrency Safety
+
 - **Booking oversell prevention**: Inside `prisma.$transaction`, the event row is locked or conditionally updated atomically (`UPDATE events SET seats_available = seats_available - $tickets WHERE id = $eventId AND seats_available >= $tickets AND starts_at > NOW()`), guaranteeing zero overselling even under parallel requests.
 - **Duplicate cancellation prevention**: Inside `prisma.$transaction`, the booking status is transitioned atomically (`UPDATE bookings SET status = 'CANCELLED' WHERE id = $bookingId AND status = 'CONFIRMED'`), ensuring seats are restored at most once.
 - **Historical pricing**: `ticket_price_at_booking` snapshots `event.ticketPrice` at the moment of booking; `total_price` is computed using exact decimal arithmetic (`Prisma.Decimal`).

@@ -12,9 +12,13 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { getApiErrorMessage } from '../services/api';
+import {
+  adminDashboardService,
+  type AdminDashboardMetrics,
+} from '../services/adminDashboardService';
 import { eventService, type EventFormPayload } from '../services/eventService';
 import type { EventItem } from '../types';
-import { formatCurrency, formatLocalDateTime, isEventPast } from '../utils/formatters';
+import { formatCurrency, formatLocalDateTime } from '../utils/formatters';
 
 const EMPTY_FORM: EventFormPayload = {
   eventCode: '',
@@ -36,6 +40,7 @@ function toLocalDateTimeInput(isoUtc: string): string {
 
 export function AdminDashboardPage() {
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [metrics, setMetrics] = useState<AdminDashboardMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,8 +57,12 @@ export function AdminDashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await eventService.search({ limit: 100, sortBy: 'startsAt', sortOrder: 'asc' });
+      const [res, dashboardMetrics] = await Promise.all([
+        eventService.search({ limit: 100, sortBy: 'startsAt', sortOrder: 'asc' }),
+        adminDashboardService.getMetrics(),
+      ]);
       setEvents(res.events);
+      setMetrics(dashboardMetrics);
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to load events'));
     } finally {
@@ -64,10 +73,6 @@ export function AdminDashboardPage() {
   useEffect(() => {
     loadEvents();
   }, [loadEvents]);
-
-  const upcomingCount = events.filter((e) => !isEventPast(e.startsAt)).length;
-  const totalSeats = events.reduce((acc, e) => acc + e.seatsAvailable, 0);
-  const soldOutCount = events.filter((e) => e.seatsAvailable === 0).length;
 
   const openCreateModal = () => {
     setEditingEvent(null);
@@ -168,22 +173,36 @@ export function AdminDashboardPage() {
       </div>
 
       {/* Stats Cards */}
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-xs font-medium text-slate-500">Total Events</p>
-          <p className="mt-2 text-2xl font-bold text-navy-900">{events.length}</p>
+          <p className="mt-2 text-2xl font-bold text-navy-900">{metrics?.totalEvents ?? '—'}</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-xs font-medium text-slate-500">Upcoming Events</p>
-          <p className="mt-2 text-2xl font-bold text-brand-600">{upcomingCount}</p>
+          <p className="mt-2 text-2xl font-bold text-brand-600">{metrics?.upcomingEvents ?? '—'}</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-xs font-medium text-slate-500">Available Seats</p>
-          <p className="mt-2 text-2xl font-bold text-emerald-600">{totalSeats}</p>
+          <p className="mt-2 text-2xl font-bold text-emerald-600">
+            {metrics?.availableSeats.toLocaleString() ?? '—'}
+          </p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-medium text-slate-500">Sold Out Events</p>
-          <p className="mt-2 text-2xl font-bold text-navy-900">{soldOutCount}</p>
+          <p className="text-xs font-medium text-slate-500">Total Bookings</p>
+          <p className="mt-2 text-2xl font-bold text-navy-900">{metrics?.totalBookings ?? '—'}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="text-xs font-medium text-slate-500">Confirmed Bookings</p>
+          <p className="mt-2 text-2xl font-bold text-emerald-600">
+            {metrics?.confirmedBookings ?? '—'}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="text-xs font-medium text-slate-500">Cancelled Bookings</p>
+          <p className="mt-2 text-2xl font-bold text-slate-600">
+            {metrics?.cancelledBookings ?? '—'}
+          </p>
         </div>
       </div>
 

@@ -1,36 +1,31 @@
-import { BookingStatus, Prisma } from '@prisma/client';
+import { BookingStatus } from '@prisma/client';
 import { prisma } from '../config/database.js';
+import { eventRepository } from './eventRepository.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 
 export const bookingRepository = {
   async bookTicketsAtomic(userId: string, eventId: string, tickets: number) {
     return prisma.$transaction(async (tx) => {
-      const event = await tx.event.findUnique({ where: { id: eventId } });
-      if (!event) {
-        throw new NotFoundError('Event not found');
-      }
-
       const now = new Date();
-      if (event.startsAt <= now) {
-        throw new BadRequestError('Past events or events that have already started cannot be booked');
-      }
-
-      const updated = await tx.event.updateMany({
-        where: {
-          id: eventId,
-          seatsAvailable: { gte: tickets },
-          startsAt: { gt: now },
-        },
-        data: {
-          seatsAvailable: { decrement: tickets },
-        },
-      });
-
-      if (updated.count === 0) {
+      const ticketPriceAtBooking = await eventRepository.reserveSeatsAtCurrentPrice(
+        tx,
+        eventId,
+        tickets,
+        now,
+      );
+      if (!ticketPriceAtBooking) {
+        const event = await tx.event.findUnique({ where: { id: eventId } });
+        if (!event || event.archivedAt) {
+          throw new NotFoundError('Event not found');
+        }
+        if (event.startsAt <= now) {
+          throw new BadRequestError(
+            'Past events or events that have already started cannot be booked',
+          );
+        }
         throw new ConflictError('Not enough seats available for this event');
       }
 
-      const ticketPriceAtBooking = new Prisma.Decimal(event.ticketPrice);
       const totalPrice = ticketPriceAtBooking.mul(tickets);
 
       return tx.booking.create({

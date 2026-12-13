@@ -1,7 +1,11 @@
 import type { Event } from '@prisma/client';
 import { eventRepository } from '../repositories/eventRepository.js';
 import { ConflictError, NotFoundError } from '../utils/errors.js';
-import type { CreateEventInput, SearchEventsQuery, UpdateEventInput } from '../validators/eventValidator.js';
+import type {
+  CreateEventInput,
+  SearchEventsQuery,
+  UpdateEventInput,
+} from '../validators/eventValidator.js';
 
 export const eventService = {
   async listUpcoming(): Promise<Event[]> {
@@ -10,7 +14,7 @@ export const eventService = {
 
   async getById(id: string): Promise<Event> {
     const event = await eventRepository.findById(id);
-    if (!event) {
+    if (!event || event.archivedAt) {
       throw new NotFoundError('Event not found');
     }
     return event;
@@ -59,6 +63,17 @@ export const eventService = {
       throw new NotFoundError('Event not found');
     }
     await eventRepository.remove(id);
+  },
+
+  async archive(id: string): Promise<Event> {
+    const existing = await eventRepository.findById(id);
+    if (!existing) {
+      throw new NotFoundError('Event not found');
+    }
+    if (existing.archivedAt) {
+      return existing;
+    }
+    return eventRepository.archive(id);
   },
 
   async addSeats(id: string, seats: number): Promise<Event> {

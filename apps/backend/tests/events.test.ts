@@ -152,9 +152,7 @@ describe('Event Management APIs', () => {
       const unauth = await request(app).get('/api/events');
       expect(unauth.status).toBe(401);
 
-      const res = await request(app)
-        .get('/api/events')
-        .set('Authorization', `Bearer ${userToken}`);
+      const res = await request(app).get('/api/events').set('Authorization', `Bearer ${userToken}`);
 
       expect(res.status).toBe(200);
       expect(res.body.data.events).toHaveLength(1);
@@ -245,9 +243,256 @@ describe('Event Management APIs', () => {
         totalPages: 2,
       });
     });
+
+    it('returns only upcoming non-archived events in default search results', async () => {
+      await prisma.event.createMany({
+        data: [
+          {
+            eventCode: 'SRCH-TIME-PAST',
+            name: 'Search Visibility Past Event',
+            venue: 'Old Hall',
+            category: 'Concert',
+            startsAt: pastIso(1),
+            ticketPrice: '20.00',
+            seatsAvailable: 10,
+          },
+          {
+            eventCode: 'SRCH-TIME-UP',
+            name: 'Search Visibility Upcoming Event',
+            venue: 'New Hall',
+            category: 'Concert',
+            startsAt: futureIso(5),
+            ticketPrice: '30.00',
+            seatsAvailable: 10,
+          },
+          {
+            eventCode: 'SRCH-TIME-ARCH',
+            name: 'Search Visibility Archived Event',
+            venue: 'Hidden Hall',
+            category: 'Concert',
+            startsAt: futureIso(6),
+            ticketPrice: '40.00',
+            seatsAvailable: 10,
+            archivedAt: new Date(),
+          },
+        ],
+      });
+
+      const response = await request(app)
+        .get('/api/events/search?name=Search%20Visibility')
+        .set('Authorization', `Bearer ${userToken}`);
+
+      expect(response.status).toBe(200);
+      expect(
+        response.body.data.events.map((event: { eventCode: string }) => event.eventCode),
+      ).toEqual(['SRCH-TIME-UP']);
+      expect(response.body.data.meta.total).toBe(1);
+    });
   });
 
   describe('PUT /api/events/:id, DELETE /api/events/:id, POST /api/events/:id/add-seats', () => {
+    it('deletes an event that has no booking history', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'DEL-EMPTY',
+          name: 'Unbooked Event',
+          venue: 'Small Hall',
+          category: 'Theatre',
+          startsAt: futureIso(8),
+          ticketPrice: 40,
+          seatsAvailable: 20,
+        },
+      });
+
+      const response = await request(app)
+        .delete(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(200);
+      expect(await prisma.event.findUnique({ where: { id: event.id } })).toBeNull();
+    });
+
+    it('prevents deleting an event with bookings and preserves its booking history', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'DEL-HISTORY',
+          name: 'Booked Event',
+          venue: 'Main Hall',
+          category: 'Concert',
+          startsAt: futureIso(8),
+          ticketPrice: 60,
+          seatsAvailable: 10,
+        },
+      });
+      const bookingResponse = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 2 });
+      const bookingId = bookingResponse.body.data.booking.id;
+
+      await expect(prisma.event.delete({ where: { id: event.id } })).rejects.toMatchObject({
+        code: 'P2003',
+      });
+
+      const response = await request(app)
+        .delete(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(409);
+      expect(await prisma.event.findUnique({ where: { id: event.id } })).not.toBeNull();
+      expect(await prisma.booking.findUnique({ where: { id: bookingId } })).not.toBeNull();
+    });
+
+    it('archives an event with bookings and preserves the user booking history', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'ARC-HISTORY',
+          name: 'Archived Concert',
+          venue: 'Grand Hall',
+          category: 'Concert',
+          startsAt: futureIso(8),
+          ticketPrice: 75,
+          seatsAvailable: 12,
+        },
+      });
+      const bookingResponse = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 3 });
+      const bookingId = bookingResponse.body.data.booking.id;
+
+      const archiveResponse = await request(app)
+        .post(`/api/events/${event.id}/archive`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(archiveResponse.status).toBe(200);
+      expect(archiveResponse.body.data.event.archivedAt).toBeTruthy();
+
+      const historyResponse = await request(app)
+        .get('/api/bookings/me')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(historyResponse.status).toBe(200);
+      expect(historyResponse.body.data.bookings).toContainEqual(
+        expect.objectContaining({
+          id: bookingId,
+          event: expect.objectContaining({
+            id: event.id,
+            name: 'Archived Concert',
+            archivedAt: expect.any(String),
+          }),
+        }),
+      );
+      expect(await prisma.booking.findUnique({ where: { id: bookingId } })).not.toBeNull();
+    });
+
+    it('excludes archived events from public upcoming listings and search', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'ARC-SEARCH',
+          name: 'Hidden from Search',
+          venue: 'Secret Venue',
+          category: 'Concert',
+          startsAt: futureIso(8),
+          ticketPrice: 45,
+          seatsAvailable: 10,
+        },
+      });
+      await prisma.event.update({
+        where: { id: event.id },
+        data: { archivedAt: new Date() },
+      });
+
+      const searchResponse = await request(app)
+        .get('/api/events/search?name=Hidden%20from%20Search')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(searchResponse.status).toBe(200);
+      expect(searchResponse.body.data.events).toHaveLength(0);
+      expect(searchResponse.body.data.meta.total).toBe(0);
+
+      const upcomingResponse = await request(app)
+        .get('/api/events')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(upcomingResponse.status).toBe(200);
+      expect(upcomingResponse.body.data.events).not.toContainEqual(
+        expect.objectContaining({ id: event.id }),
+      );
+    });
+
+    it('returns client errors for malformed and missing event UUIDs', async () => {
+      const malformed = await request(app)
+        .get('/api/events/not-a-uuid')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(malformed.status).toBe(400);
+
+      const missing = await request(app)
+        .get('/api/events/00000000-0000-4000-8000-000000000001')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(missing.status).toBe(404);
+    });
+
+    it('allows adding seats with confirmed bookings and preserves cancellation accounting', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'INV-ADD-CANCEL',
+          name: 'Inventory Add Cancellation',
+          venue: 'Main Hall',
+          category: 'Concert',
+          startsAt: futureIso(8),
+          ticketPrice: 70,
+          seatsAvailable: 10,
+        },
+      });
+      const bookingResponse = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 3 });
+      const bookingId = bookingResponse.body.data.booking.id;
+
+      const addResponse = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 4 });
+      expect(addResponse.status).toBe(200);
+      expect(addResponse.body.data.event.seatsAvailable).toBe(11);
+
+      const cancelResponse = await request(app)
+        .post(`/api/bookings/${bookingId}/cancel`)
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(cancelResponse.status).toBe(200);
+      const finalEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(finalEvent?.seatsAvailable).toBe(14);
+      expect(finalEvent!.seatsAvailable).toBeGreaterThanOrEqual(0);
+    });
+
+    it('rejects replacing available seats while confirmed bookings exist', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'INV-SET-ACTIVE',
+          name: 'Inventory Set Active',
+          venue: 'Main Hall',
+          category: 'Concert',
+          startsAt: futureIso(8),
+          ticketPrice: 70,
+          seatsAvailable: 10,
+        },
+      });
+      await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 3 });
+
+      const response = await request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seatsAvailable: 1 });
+
+      expect(response.status).toBe(409);
+      expect(response.body.error.message).toMatch(/confirmed bookings|add-seats/i);
+      const unchanged = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(unchanged?.seatsAvailable).toBe(7);
+      expect(unchanged!.seatsAvailable).toBeGreaterThanOrEqual(0);
+    });
+
     it('allows ADMIN to update event, reject duplicate code, add seats, and delete event', async () => {
       const createA = await request(app)
         .post('/api/events')
@@ -296,11 +541,19 @@ describe('Event Management APIs', () => {
       expect(addSeats.status).toBe(200);
       expect(addSeats.body.data.event.seatsAvailable).toBe(65);
 
-      const badSeats = await request(app)
-        .post(`/api/events/${eventId}/add-seats`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ seats: 0 });
-      expect(badSeats.status).toBe(400);
+      for (const seats of [0, -5, 1.5]) {
+        const badSeats = await request(app)
+          .post(`/api/events/${eventId}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ seats });
+        expect(badSeats.status).toBe(400);
+      }
+
+      const inventoryAfterInvalidChanges = await prisma.event.findUnique({
+        where: { id: eventId },
+      });
+      expect(inventoryAfterInvalidChanges?.seatsAvailable).toBe(65);
+      expect(inventoryAfterInvalidChanges!.seatsAvailable).toBeGreaterThanOrEqual(0);
 
       const delRes = await request(app)
         .delete(`/api/events/${eventId}`)

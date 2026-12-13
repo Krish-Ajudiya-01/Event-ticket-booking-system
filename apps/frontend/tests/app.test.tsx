@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +7,11 @@ import { AuthProvider } from '../src/context/AuthContext';
 import { authService } from '../src/services/authService';
 import { bookingService } from '../src/services/bookingService';
 import { eventService } from '../src/services/eventService';
-import type { BookingItem, EventItem } from '../src/types';
+import type { BookingItem, EventItem, PaginationMeta } from '../src/types';
+
+const { mockGetDashboardMetrics } = vi.hoisted(() => ({
+  mockGetDashboardMetrics: vi.fn(),
+}));
 
 vi.mock('../src/services/authService', () => ({
   authService: {
@@ -25,6 +29,12 @@ vi.mock('../src/services/eventService', () => ({
     update: vi.fn(),
     remove: vi.fn(),
     addSeats: vi.fn(),
+  },
+}));
+
+vi.mock('../src/services/adminDashboardService', () => ({
+  adminDashboardService: {
+    getMetrics: mockGetDashboardMetrics,
   },
 }));
 
@@ -167,8 +177,184 @@ describe('EventHub Frontend Application', () => {
     await waitFor(() => {
       expect(eventService.search).toHaveBeenCalledWith(
         expect.objectContaining({ category: 'Concert' }),
+        expect.any(AbortSignal),
       );
     });
+  });
+
+  it('debounces event-name search input', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('eventhub_token', 'jwt');
+    localStorage.setItem(
+      'eventhub_user',
+      JSON.stringify({ id: 'u1', name: 'Alice', email: 'alice@test.com', role: 'USER' }),
+    );
+    vi.mocked(eventService.search).mockResolvedValue({
+      events: [],
+      meta: { total: 0, page: 1, limit: 9, totalPages: 1 },
+    });
+
+    renderWithRouter('/');
+    await waitFor(() => expect(eventService.search).toHaveBeenCalledTimes(1));
+    await user.type(screen.getByLabelText(/search events by name/i), 'Rock');
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(eventService.search).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(eventService.search).toHaveBeenCalledTimes(2), { timeout: 1000 });
+    expect(eventService.search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'Rock' }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('combines selected filters in the search request', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('eventhub_token', 'jwt');
+    localStorage.setItem(
+      'eventhub_user',
+      JSON.stringify({ id: 'u1', name: 'Alice', email: 'alice@test.com', role: 'USER' }),
+    );
+    vi.mocked(eventService.search).mockResolvedValue({
+      events: [],
+      meta: { total: 0, page: 1, limit: 9, totalPages: 1 },
+    });
+
+    renderWithRouter('/');
+    await waitFor(() => expect(eventService.search).toHaveBeenCalledTimes(1));
+    await user.type(screen.getByLabelText(/filter by venue/i), 'Madison');
+    await user.type(screen.getByLabelText(/minimum price/i), '20');
+    await user.type(screen.getByLabelText(/maximum price/i), '80');
+    await user.click(screen.getByRole('button', { name: 'Concert' }));
+
+    await waitFor(() => {
+      expect(eventService.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          venue: 'Madison',
+          category: 'Concert',
+          minPrice: 20,
+          maxPrice: 80,
+        }),
+        expect.any(AbortSignal),
+      );
+    });
+  });
+
+  it('shows loading and empty states while event search resolves', async () => {
+    localStorage.setItem('eventhub_token', 'jwt');
+    localStorage.setItem(
+      'eventhub_user',
+      JSON.stringify({ id: 'u1', name: 'Alice', email: 'alice@test.com', role: 'USER' }),
+    );
+    let resolveSearch!: (result: { events: EventItem[]; meta: PaginationMeta }) => void;
+    vi.mocked(eventService.search).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSearch = resolve;
+      }),
+    );
+
+    renderWithRouter('/');
+    expect(screen.getByText('Loading events...')).toBeInTheDocument();
+    await act(async () => {
+      resolveSearch({
+        events: [],
+        meta: { total: 0, page: 1, limit: 9, totalPages: 1 },
+      });
+    });
+
+    expect(await screen.findByText('No events match your filters')).toBeInTheDocument();
+  });
+
+  it('shows event search errors accessibly', async () => {
+    localStorage.setItem('eventhub_token', 'jwt');
+    localStorage.setItem(
+      'eventhub_user',
+      JSON.stringify({ id: 'u1', name: 'Alice', email: 'alice@test.com', role: 'USER' }),
+    );
+    vi.mocked(eventService.search).mockRejectedValueOnce(new Error('Search service unavailable'));
+
+    renderWithRouter('/');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Search service unavailable');
+  });
+
+  it('prevents an older event search response from replacing newer results', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('eventhub_token', 'jwt');
+    localStorage.setItem(
+      'eventhub_user',
+      JSON.stringify({ id: 'u1', name: 'Alice', email: 'alice@test.com', role: 'USER' }),
+    );
+
+    let resolveOld!: (value: {
+      events: EventItem[];
+      meta: { total: number; page: number; limit: number; totalPages: number };
+    }) => void;
+    let resolveNew!: (value: {
+      events: EventItem[];
+      meta: { total: number; page: number; limit: number; totalPages: number };
+    }) => void;
+    const oldResponse = new Promise<{ events: EventItem[]; meta: PaginationMeta }>((resolve) => {
+      resolveOld = resolve;
+    });
+    const newResponse = new Promise<{ events: EventItem[]; meta: PaginationMeta }>((resolve) => {
+      resolveNew = resolve;
+    });
+    vi.mocked(eventService.search)
+      .mockReturnValueOnce(oldResponse)
+      .mockReturnValueOnce(newResponse);
+
+    renderWithRouter('/');
+    await waitFor(() => expect(eventService.search).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: 'Concert' }));
+    await waitFor(() => expect(eventService.search).toHaveBeenCalledTimes(2));
+
+    resolveNew({
+      events: [soldOutEvent],
+      meta: { total: 1, page: 1, limit: 9, totalPages: 1 },
+    });
+    expect(await screen.findByText('Sold Out Concert')).toBeInTheDocument();
+
+    resolveOld({
+      events: [sampleEvent],
+      meta: { total: 1, page: 1, limit: 9, totalPages: 1 },
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('React & TypeScript Summit')).not.toBeInTheDocument();
+      expect(screen.getByText('Sold Out Concert')).toBeInTheDocument();
+    });
+  });
+
+  it('shows the backend dashboard aggregates instead of deriving metrics from the event page', async () => {
+    localStorage.setItem('eventhub_token', 'admin-jwt');
+    localStorage.setItem(
+      'eventhub_user',
+      JSON.stringify({ id: 'a1', name: 'Admin', email: 'admin@test.com', role: 'ADMIN' }),
+    );
+    vi.mocked(eventService.search).mockResolvedValue({
+      events: Array.from({ length: 100 }, (_, index) => ({
+        ...sampleEvent,
+        id: `page-event-${index}`,
+      })),
+      meta: { total: 150, page: 1, limit: 100, totalPages: 2 },
+    });
+    mockGetDashboardMetrics.mockResolvedValue({
+      totalEvents: 150,
+      upcomingEvents: 132,
+      availableSeats: 54321,
+      totalBookings: 215,
+      confirmedBookings: 180,
+      cancelledBookings: 35,
+    });
+
+    renderWithRouter('/admin');
+
+    expect(await screen.findByText('150')).toBeInTheDocument();
+    expect(screen.getByText('132')).toBeInTheDocument();
+    expect(screen.getByText('54,321')).toBeInTheDocument();
+    expect(screen.getByText('215')).toBeInTheDocument();
+    expect(screen.getByText('180')).toBeInTheDocument();
+    expect(screen.getByText('35')).toBeInTheDocument();
+    expect(mockGetDashboardMetrics).toHaveBeenCalledTimes(1);
   });
 
   it('updates ticket quantity, calculates total price, and confirms booking', async () => {

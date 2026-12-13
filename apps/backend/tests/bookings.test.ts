@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
-import request from 'supertest';
+import { PrismaClient } from '@prisma/client';
+import request, { type Response as SupertestResponse } from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/config/database.js';
@@ -198,6 +199,97 @@ describe('Ticket Booking APIs', () => {
     expect(Number(found.totalPrice)).toBe(200);
   });
 
+  it('uses the price committed before its seat update when price changes concurrently', async () => {
+    const event = await prisma.event.create({
+      data: {
+        eventCode: 'BK-PRICE-RACE',
+        name: 'Concurrent Price Update',
+        venue: 'Grand Theatre',
+        category: 'Theatre',
+        startsAt: futureDate(12),
+        ticketPrice: '100.00',
+        seatsAvailable: 20,
+      },
+    });
+
+    let markLockAcquired!: () => void;
+    let releaseAdminTransaction!: () => void;
+    const lockAcquired = new Promise<void>((resolve) => {
+      markLockAcquired = resolve;
+    });
+    const allowAdminUpdate = new Promise<void>((resolve) => {
+      releaseAdminTransaction = resolve;
+    });
+
+    const lockClient = new PrismaClient({
+      datasources: { db: { url: process.env.DATABASE_URL } },
+    });
+    const observer = new PrismaClient({
+      datasources: { db: { url: process.env.DATABASE_URL } },
+    });
+    const adminUpdate = lockClient.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM events WHERE id = ${event.id}::uuid FOR UPDATE`;
+        markLockAcquired();
+        await allowAdminUpdate;
+        await tx.event.update({
+          where: { id: event.id },
+          data: { ticketPrice: '200.00' },
+        });
+      },
+      { timeout: 15000 },
+    );
+
+    let bookingResponsePromise: Promise<SupertestResponse>;
+    try {
+      await lockAcquired;
+      bookingResponsePromise = request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 2 })
+        .then((response) => response);
+
+      const deadline = Date.now() + 5000;
+      let bookingWaitingForEventLock = false;
+      while (Date.now() < deadline) {
+        const waitingQueries = await observer.$queryRaw<Array<{ count: bigint }>>`
+          SELECT COUNT(*) AS count
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND wait_event_type = 'Lock'
+            AND query ILIKE '%UPDATE%'
+            AND query ILIKE '%seats_available%'
+        `;
+        if (Number(waitingQueries[0]?.count ?? 0) > 0) {
+          bookingWaitingForEventLock = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
+      expect(bookingWaitingForEventLock).toBe(true);
+    } finally {
+      releaseAdminTransaction();
+    }
+
+    try {
+      await adminUpdate;
+    } finally {
+      await Promise.all([lockClient.$disconnect(), observer.$disconnect()]);
+    }
+    const bookingResponse = await bookingResponsePromise!;
+
+    expect(bookingResponse.status).toBe(201);
+    expect(Number(bookingResponse.body.data.booking.ticketPriceAtBooking)).toBe(200);
+    expect(Number(bookingResponse.body.data.booking.totalPrice)).toBe(400);
+
+    const persistedBooking = await prisma.booking.findUnique({
+      where: { id: bookingResponse.body.data.booking.id },
+    });
+    expect(Number(persistedBooking?.ticketPriceAtBooking)).toBe(200);
+    expect(Number(persistedBooking?.totalPrice)).toBe(400);
+  });
+
   it('prevents concurrent bookings from overselling seats', async () => {
     const event = await prisma.event.create({
       data: {
@@ -260,5 +352,14 @@ describe('Ticket Booking APIs', () => {
     expect(res.body.data.bookings).toHaveLength(1);
     expect(res.body.data.bookings[0].tickets).toBe(2);
     expect(res.body.data.bookings[0].event.name).toBe('Jazz Night');
+  });
+
+  it('returns a client error for a malformed event UUID when booking', async () => {
+    const response = await request(app)
+      .post('/api/events/not-a-uuid/book')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ tickets: 1 });
+
+    expect(response.status).toBe(400);
   });
 });

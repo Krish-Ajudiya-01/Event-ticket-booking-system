@@ -78,6 +78,17 @@ export const errorHandler = (
       });
       return;
     }
+
+    if (err.code === 'P2023' || (err.code === 'P2010' && err.meta?.code === '22P02')) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Invalid identifier format',
+        },
+      });
+      return;
+    }
   }
 
   if (err instanceof SyntaxError && 'body' in err) {

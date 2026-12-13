@@ -15,7 +15,8 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "db:local": "tsx src/utils/localPostgres.ts"
+    "db:local": "tsx src/utils/localPostgres.ts",
+    "e2e:server": "tsx src/utils/e2eServer.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.4.1",

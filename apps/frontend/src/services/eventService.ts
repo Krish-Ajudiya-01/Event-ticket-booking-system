@@ -24,11 +24,14 @@ export const eventService = {
     return res.data.data.event;
   },
 
-  async search(params: SearchEventsParams): Promise<{ events: EventItem[]; meta: PaginationMeta }> {
+  async search(
+    params: SearchEventsParams,
+    signal?: AbortSignal,
+  ): Promise<{ events: EventItem[]; meta: PaginationMeta }> {
     const cleanParams = Object.fromEntries(
       Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null),
     );
-    const res = await api.get('/events/search', { params: cleanParams });
+    const res = await api.get('/events/search', { params: cleanParams, signal });
     return res.data.data;
   },
 

@@ -1,5 +1,14 @@
-import { Calendar, ChevronLeft, ChevronRight, Filter, Loader2, Search, Sparkles, X } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  Loader2,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { EventCard } from '../components/EventCard';
 import { getApiErrorMessage } from '../services/api';
 import { eventService } from '../services/eventService';
@@ -19,6 +28,7 @@ export function EventsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [searchName, setSearchName] = useState('');
+  const [debouncedSearchName, setDebouncedSearchName] = useState('');
   const [venue, setVenue] = useState('');
   const [category, setCategory] = useState('All');
   const [startDate, setStartDate] = useState('');
@@ -29,45 +39,77 @@ export function EventsPage() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
 
-  const fetchEvents = useCallback(async (targetPage = 1) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params: SearchEventsParams = {
-        name: searchName.trim() || undefined,
-        venue: venue.trim() || undefined,
-        category: category !== 'All' ? category : undefined,
-        startDate: startDate ? new Date(startDate).toISOString() : undefined,
-        endDate: endDate ? new Date(`${endDate}T23:59:59`).toISOString() : undefined,
-        minPrice: minPrice !== '' ? Number(minPrice) : undefined,
-        maxPrice: maxPrice !== '' ? Number(maxPrice) : undefined,
-        page: targetPage,
-        limit: 9,
-        sortBy,
-        sortOrder,
-      };
-      const result = await eventService.search(params);
-      setEvents(result.events);
-      setMeta(result.meta);
-    } catch (err) {
-      setError(getApiErrorMessage(err, 'Failed to load events'));
-    } finally {
-      setLoading(false);
-    }
-  }, [searchName, venue, category, startDate, endDate, minPrice, maxPrice, sortBy, sortOrder]);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedSearchName(searchName.trim()), 300);
+    return () => window.clearTimeout(timeout);
+  }, [searchName]);
 
   useEffect(() => {
-    fetchEvents(page);
-  }, [fetchEvents, page]);
+    if (searchName.trim() !== debouncedSearchName) return;
+
+    const controller = new AbortController();
+    let active = true;
+    setLoading(true);
+    setError(null);
+
+    const params: SearchEventsParams = {
+      name: debouncedSearchName || undefined,
+      venue: venue.trim() || undefined,
+      category: category !== 'All' ? category : undefined,
+      startDate: startDate ? new Date(startDate).toISOString() : undefined,
+      endDate: endDate ? new Date(`${endDate}T23:59:59`).toISOString() : undefined,
+      minPrice: minPrice !== '' ? Number(minPrice) : undefined,
+      maxPrice: maxPrice !== '' ? Number(maxPrice) : undefined,
+      page,
+      limit: 9,
+      sortBy,
+      sortOrder,
+    };
+
+    eventService
+      .search(params, controller.signal)
+      .then((result) => {
+        if (active) {
+          setEvents(result.events);
+          setMeta(result.meta);
+        }
+      })
+      .catch((err: unknown) => {
+        if (active && !controller.signal.aborted) {
+          setError(getApiErrorMessage(err, 'Failed to load events'));
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    searchName,
+    debouncedSearchName,
+    venue,
+    category,
+    startDate,
+    endDate,
+    minPrice,
+    maxPrice,
+    page,
+    sortBy,
+    sortOrder,
+  ]);
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
     setPage(1);
-    fetchEvents(1);
+    setDebouncedSearchName(searchName.trim());
   };
 
   const clearFilters = () => {
     setSearchName('');
+    setDebouncedSearchName('');
     setVenue('');
     setCategory('All');
     setStartDate('');
@@ -251,7 +293,10 @@ export function EventsPage() {
         </div>
 
         {error && (
-          <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div
+            role="alert"
+            className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
             {error}
           </div>
         )}
@@ -261,7 +306,7 @@ export function EventsPage() {
             <Loader2 className="mr-2 h-5 w-5 animate-spin text-brand-600" />
             <span>Loading events...</span>
           </div>
-        ) : events.length === 0 ? (
+        ) : error ? null : events.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
             <p className="text-base font-medium text-navy-800">No events match your filters</p>
             <p className="mt-1 text-sm text-slate-500">

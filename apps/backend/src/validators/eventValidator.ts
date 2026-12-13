@@ -9,7 +9,10 @@ export const createEventSchema = z.object({
   imageUrl: z.string().trim().url('Invalid image URL').max(500).optional().or(z.literal('')),
   startsAt: z.coerce.date(),
   ticketPrice: z.coerce.number().nonnegative('Ticket price cannot be negative'),
-  seatsAvailable: z.coerce.number().int('Seats must be an integer').nonnegative('Seats cannot be negative'),
+  seatsAvailable: z.coerce
+    .number()
+    .int('Seats must be an integer')
+    .nonnegative('Seats cannot be negative'),
 });
 
 export const updateEventSchema = createEventSchema.partial();
@@ -19,6 +22,10 @@ export const addSeatsSchema = z.object({
     .number({ invalid_type_error: 'Seats must be a whole number' })
     .int('Seats must be a whole number')
     .min(1, 'Seats to add must be at least 1'),
+});
+
+export const idParamSchema = z.object({
+  id: z.string().uuid('ID must be a valid UUID'),
 });
 
 export const searchEventsQuerySchema = z.object({

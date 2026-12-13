@@ -45,7 +45,9 @@ export function LoginPage() {
             <Ticket className="h-6 w-6" />
           </div>
           <h1 className="text-2xl font-bold text-navy-900">Welcome back</h1>
-          <p className="mt-1 text-sm text-slate-600">Sign in to discover and book upcoming events</p>
+          <p className="mt-1 text-sm text-slate-600">
+            Sign in to discover and book upcoming events
+          </p>
         </div>
 
         {serverError && (

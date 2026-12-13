@@ -68,6 +68,38 @@ describe('Booking Cancellation API', () => {
     expect(updatedEvent?.seatsAvailable).toBe(10);
   });
 
+  it('allows an owner to cancel a future booking after its event is archived', async () => {
+    const event = await prisma.event.create({
+      data: {
+        eventCode: 'CANC-ARCHIVE',
+        name: 'Archived Future Event',
+        venue: 'Closed Hall',
+        category: 'Concert',
+        startsAt: futureDate(10),
+        ticketPrice: '90.00',
+        seatsAvailable: 10,
+      },
+    });
+    const bookResponse = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ tickets: 2 });
+    const bookingId = bookResponse.body.data.booking.id;
+    await prisma.event.update({
+      where: { id: event.id },
+      data: { archivedAt: new Date() },
+    });
+
+    const cancelResponse = await request(app)
+      .post(`/api/bookings/${bookingId}/cancel`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+
+    expect(cancelResponse.status).toBe(200);
+    expect(cancelResponse.body.data.booking.status).toBe('CANCELLED');
+    const updatedEvent = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updatedEvent?.seatsAvailable).toBe(10);
+  });
+
   it('rejects cancellation by another user with 403', async () => {
     const event = await prisma.event.create({
       data: {
@@ -163,5 +195,17 @@ describe('Booking Cancellation API', () => {
 
     const finalEvent = await prisma.event.findUnique({ where: { id: event.id } });
     expect(finalEvent?.seatsAvailable).toBe(10);
+  });
+
+  it('returns client errors for malformed and missing booking UUIDs', async () => {
+    const malformed = await request(app)
+      .post('/api/bookings/not-a-uuid/cancel')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(malformed.status).toBe(400);
+
+    const missing = await request(app)
+      .post('/api/bookings/00000000-0000-4000-8000-000000000001/cancel')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(missing.status).toBe(404);
   });
 });

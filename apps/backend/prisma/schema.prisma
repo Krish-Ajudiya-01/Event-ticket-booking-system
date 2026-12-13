@@ -41,6 +41,7 @@ model Event {
   startsAt       DateTime  @map("starts_at") @db.Timestamptz(6)
   ticketPrice    Decimal   @map("ticket_price") @db.Decimal(10, 2)
   seatsAvailable Int       @map("seats_available")
+  archivedAt     DateTime? @map("archived_at") @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookings       Booking[]
@@ -62,7 +63,7 @@ model Booking {
   bookedAt             DateTime      @default(now()) @map("booked_at") @db.Timestamptz(6)
   status               BookingStatus @default(CONFIRMED)
   user                 User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  event                Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event                Event         @relation(fields: [eventId], references: [id], onDelete: Restrict)
 
   @@index([userId])
   @@index([eventId])

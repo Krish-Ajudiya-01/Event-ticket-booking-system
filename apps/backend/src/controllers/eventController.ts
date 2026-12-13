@@ -75,6 +75,18 @@ export const eventController = {
     }
   },
 
+  async archive(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const event = await eventService.archive(String(req.params.id));
+      res.status(200).json({
+        success: true,
+        data: { event },
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
   async addSeats(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const event = await eventService.addSeats(String(req.params.id), req.body.seats);

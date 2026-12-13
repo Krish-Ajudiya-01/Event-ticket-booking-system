@@ -1,13 +1,14 @@
 import { PrismaClient, Role } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import dotenv from 'dotenv';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { env } from '../src/config/env.js';
+import {
+  resolveSeedAdminCredentials,
+  SeedAdminConfigurationError,
+} from '../src/config/seedAdmin.js';
 
-const currentDir = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(currentDir, '../../../.env') });
-
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  datasources: { db: { url: env.databaseUrl } },
+});
 
 function futureDate(daysFromNow: number, hourUtc: number): Date {
   const date = new Date();
@@ -98,21 +99,23 @@ const SAMPLE_EVENTS = [
 ];
 
 async function main() {
-  const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'admin@eventhub.local';
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? 'AdminPass123!';
-  const adminName = process.env.SEED_ADMIN_NAME ?? 'System Administrator';
+  const { email, password, name } = resolveSeedAdminCredentials(env.nodeEnv, {
+    name: process.env.SEED_ADMIN_NAME,
+    email: process.env.SEED_ADMIN_EMAIL,
+    password: process.env.SEED_ADMIN_PASSWORD,
+  });
 
-  const passwordHash = await bcrypt.hash(adminPassword, 10);
+  const passwordHash = await bcrypt.hash(password, 10);
 
   await prisma.user.upsert({
-    where: { email: adminEmail.toLowerCase() },
+    where: { email: email.toLowerCase() },
     update: {
-      name: adminName,
+      name,
       role: Role.ADMIN,
     },
     create: {
-      name: adminName,
-      email: adminEmail.toLowerCase(),
+      name,
+      email: email.toLowerCase(),
       passwordHash,
       role: Role.ADMIN,
     },
@@ -126,13 +129,17 @@ async function main() {
     });
   }
 
-  console.log(`Seed complete: admin=${adminEmail}, events=${SAMPLE_EVENTS.length}`);
+  console.log(`Seed complete: events=${SAMPLE_EVENTS.length}`);
 }
 
 main()
-  .catch((error) => {
-    console.error('Seed failed:', error);
-    process.exit(1);
+  .catch((error: unknown) => {
+    if (error instanceof SeedAdminConfigurationError) {
+      console.error(error.message);
+    } else {
+      console.error('Seed failed due to a database or runtime error.');
+    }
+    process.exitCode = 1;
   })
   .finally(async () => {
     await prisma.$disconnect();

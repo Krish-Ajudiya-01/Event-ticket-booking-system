@@ -63,7 +63,10 @@ export function EventDetailPage() {
     return (
       <div className="mx-auto max-w-3xl px-4 py-16 text-center">
         <p className="text-red-600 font-medium">{error ?? 'Event not found'}</p>
-        <Link to="/" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600">
+        <Link
+          to="/"
+          className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600"
+        >
           <ArrowLeft className="h-4 w-4" />
           Back to Events
         </Link>

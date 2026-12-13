@@ -12,7 +12,11 @@ export const authService = {
     return res.data.data;
   },
 
-  async register(payload: { name: string; email: string; password: string }): Promise<AuthResponse> {
+  async register(payload: {
+    name: string;
+    email: string;
+    password: string;
+  }): Promise<AuthResponse> {
     const res = await api.post('/auth/register', payload);
     return res.data.data;
   },
